@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EXODUS — Find Humanity a New Home</title>
+<style>
+  :root { --ui: #8fe3ff; --dim: #5c7a96; --panel: rgba(6, 14, 28, 0.78); --line: rgba(120, 200, 255, 0.25); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #dfefff; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; user-select: none; }
+  canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; cursor: crosshair; display: block; }
+  .hidden { display: none !important; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; backdrop-filter: blur(4px); }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #tl { position: absolute; left: 14px; top: 14px; width: 270px; padding: 10px 12px; }
+  .bar { height: 12px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden; margin: 3px 0 7px; position: relative; }
+  .bar > i { display: block; height: 100%; transition: width .1s; }
+  .bar > span { position: absolute; right: 4px; top: -1px; font-size: 10px; color: #fff; text-shadow: 0 0 2px #000; }
+  .lbl { font-size: 11px; color: var(--dim); display: flex; justify-content: space-between; }
+  #tc { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); text-align: center; padding: 6px 18px; min-width: 300px; }
+  #zone { font-size: 18px; font-weight: bold; letter-spacing: 2px; }
+  #zonesub { font-size: 12px; }
+  #warn { color: #ff6b6b; font-weight: bold; font-size: 13px; margin-top: 4px; animation: blink 0.8s infinite; }
+  @keyframes blink { 50% { opacity: 0.45; } }
+  #radar { position: absolute; right: 14px; top: 14px; width: 210px; height: 210px; }
+  #feed { position: absolute; right: 14px; top: 236px; width: 380px; font-size: 13px; text-align: right; }
+  #feed div { margin: 2px 0; text-shadow: 0 0 3px #000, 0 0 6px #000; transition: opacity 1s; }
+  #bl { position: absolute; left: 14px; bottom: 14px; padding: 8px 12px; max-width: 520px; font-size: 12px; }
+  .chip { display: inline-block; padding: 2px 7px; margin: 2px; border-radius: 10px; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.1); }
+  .chip b { font-weight: normal; }
+  #br { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 8px; }
+  .ab { width: 74px; padding: 6px 4px; text-align: center; font-size: 11px; position: relative; overflow: hidden; }
+  .ab .k { font-size: 15px; font-weight: bold; color: var(--ui); }
+  .ab .cd { position: absolute; left: 0; bottom: 0; width: 100%; background: rgba(0,0,0,0.6); }
+  .ab.off { opacity: 0.35; }
+  #prompt { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); text-align: center; font-size: 15px; text-shadow: 0 0 4px #000; }
+  #prompt .pb { width: 280px; height: 8px; background: rgba(255,255,255,0.12); margin: 6px auto 0; border-radius: 4px; overflow: hidden; }
+  #prompt .pb i { display: block; height: 100%; background: var(--ui); }
+  #death { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; background: radial-gradient(circle, rgba(80,0,0,0.35), rgba(0,0,0,0.65)); pointer-events: none; }
+  #death h1 { color: #ff6b6b; letter-spacing: 6px; margin: 0; }
+  /* overlays */
+  .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,4,12,0.7); }
+  #start .box { width: min(760px, 94vw); padding: 28px 34px; text-align: center; }
+  #start h1 { font-size: 54px; letter-spacing: 14px; margin: 0; color: #fff; text-shadow: 0 0 24px #4fd1ff; }
+  #start .tag { color: var(--ui); margin: 6px 0 18px; }
+  #start p { color: #aac4dd; font-size: 13px; line-height: 1.55; text-align: left; }
+  input[type=text] { background: rgba(0,0,0,0.5); border: 1px solid var(--line); color: #fff; padding: 10px 12px; font: inherit; font-size: 16px; border-radius: 6px; width: 260px; text-align: center; }
+  button { background: linear-gradient(#1d4a6b, #12304a); color: #e6f6ff; border: 1px solid #4fa8d8; padding: 10px 22px; font: inherit; font-size: 15px; border-radius: 6px; cursor: pointer; margin: 6px; }
+  button:hover:not(:disabled) { filter: brightness(1.3); }
+  button:disabled { opacity: 0.35; cursor: default; }
+  .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 16px 0 4px; font-size: 12px; text-align: left; }
+  .keys div { background: rgba(255,255,255,0.05); padding: 5px 8px; border-radius: 4px; }
+  .keys b { color: var(--ui); }
+  #hangar .box { width: min(1180px, 96vw); max-height: 92vh; overflow: auto; padding: 18px 22px; display: grid; grid-template-columns: 300px 1fr; gap: 18px; }
+  #hangar h2 { margin: 0 0 6px; letter-spacing: 3px; }
+  #shipPreview { width: 300px; height: 240px; background: radial-gradient(circle, #0d2238, #030810); border-radius: 8px; border: 1px solid var(--line); }
+  .stats { font-size: 12px; line-height: 1.7; color: #bcd4ea; }
+  .stats b { color: #fff; float: right; }
+  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .slot { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,0.03); font-size: 12px; }
+  .slot h3 { margin: 0; font-size: 14px; display: flex; justify-content: space-between; }
+  .slot h3 span { color: var(--ui); }
+  .slot .d { color: var(--dim); margin: 3px 0 6px; min-height: 30px; }
+  .slot .pips { margin: 4px 0; }
+  .slot .pips i { display: inline-block; width: 16px; height: 5px; margin-right: 2px; background: rgba(255,255,255,0.12); border-radius: 2px; }
+  .slot .pips i.on { background: var(--ui); }
+  .slot button { width: 100%; margin: 6px 0 0; padding: 6px; font-size: 13px; }
+  .need { color: #ff7b7b; } .have { color: #7dff9b; }
+  #hangarNote { color: #ffb86b; margin-bottom: 8px; font-size: 13px; }
+  #chat { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); width: 420px; }
+  #help { position: fixed; left: 14px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #8aa6c2; padding: 8px 10px; line-height: 1.6; }
+  #help b { color: var(--ui); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<canvas id="mapc" class="hidden" style="position:fixed;inset:0;width:100%;height:100%"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="tl" class="panel">
+    <div class="lbl"><span id="pname">PILOT</span><span id="plevel">Lv 1</span></div>
+    <div class="bar" style="height:5px"><i id="xpbar" style="background:#ffe066"></i></div>
+    <div class="lbl"><span>HULL</span></div>
+    <div class="bar"><i id="hpbar" style="background:linear-gradient(90deg,#3fd47a,#7dff9b)"></i><span id="hptxt"></span></div>
+    <div class="lbl"><span>SHIELD</span></div>
+    <div class="bar"><i id="shbar" style="background:linear-gradient(90deg,#2f8fd8,#6ac8ff)"></i><span id="shtxt"></span></div>
+    <div class="lbl"><span>FUEL</span></div>
+    <div class="bar"><i id="fubar" style="background:linear-gradient(90deg,#c88a2a,#ffd166)"></i><span id="futxt"></span></div>
+    <div class="lbl"><span id="pclass">Ship Class 0</span><span id="pkd"></span></div>
+  </div>
+  <div id="tc" class="panel"><div id="zone"></div><div id="zonesub"></div><div id="warn"></div></div>
+  <canvas id="radar" width="420" height="420"></canvas>
+  <div id="feed"></div>
+  <div id="bl" class="panel"></div>
+  <div id="br">
+    <div class="ab panel" id="ab-dash"><div class="k">SPACE</div>Dash<div class="cd"></div></div>
+    <div class="ab panel" id="ab-missile"><div class="k">RMB</div>Missiles<div class="cd"></div></div>
+    <div class="ab panel" id="ab-recall"><div class="k">R</div>Recall<div class="cd"></div></div>
+    <div class="ab panel" id="ab-jump"><div class="k">J</div>Hyperjump<div class="cd"></div></div>
+  </div>
+  <div id="prompt"></div>
+  <div id="help" class="panel">
+    <b>WASD</b> fly · <b>Mouse</b> aim<br><b>LMB</b> fire · <b>RMB</b> missiles<br><b>SHIFT</b> boost · <b>SPACE</b> dash<br><b>E</b> (hold) extract from planets/stars<br><b>R</b> recall home · <b>J</b> hyperjump<br><b>TAB</b> hangar · <b>M</b> map<br><b>Wheel</b> zoom · <b>ENTER</b> chat<br><b>H</b> hide this
+  </div>
+</div>
+<div id="death" class="hidden"><h1>SHIP DESTROYED</h1><p>Cargo lost — every upgrade is safe. Respawning at the Ark in <span id="respawn">4</span>s…</p></div>
+<input id="chat" type="text" class="hidden" maxlength="140" placeholder="Say something… (Enter to send, Esc to cancel)">
+
+<div id="start" class="overlay">
+  <div class="box panel">
+    <h1>EXODUS</h1>
+    <div class="tag">Earth is dying. Every survivor has a ship. Find humanity a new home.</div>
+    <p>You launch from <b>the Ark</b> inside a protected <b>safe zone</b>. Shoot asteroids to mine them, fly back to the Ark to bank what you've collected, and turn it into better ship parts. The further you fly from the Ark, the rarer the materials, the harsher the radiation and the deadlier the enemies — and somewhere out in the Deep Void, very rarely, there's a <span style="color:#5dff9b">habitable world</span>.<br>
+    Outside the safe zone other pilots can attack you. If you're destroyed you lose your <b>cargo only</b> — your ship upgrades are permanent.</p>
+    <div class="keys">
+      <div><b>WASD</b> fly</div><div><b>Mouse</b> aim</div><div><b>LMB</b> fire / mine</div><div><b>RMB</b> missiles</div>
+      <div><b>SHIFT</b> boost</div><div><b>SPACE</b> dash</div><div><b>E</b> extract</div><div><b>TAB</b> hangar</div>
+      <div><b>R</b> recall</div><div><b>J</b> hyperjump</div><div><b>M</b> map</div><div><b>Wheel</b> zoom</div>
+    </div>
+    <div style="margin-top:16px">
+      <input id="nameIn" type="text" maxlength="16" placeholder="Callsign"><br>
+      <button id="btnOnline" disabled>Play Online</button>
+      <button id="btnSolo">Play Solo</button>
+      <div id="netStatus" style="font-size:12px;color:var(--dim)">Checking for a server…</div>
+    </div>
+  </div>
+</div>
+
+<div id="hangar" class="overlay hidden">
+  <div class="box panel">
+    <div>
+      <h2>HANGAR</h2>
+      <canvas id="shipPreview" width="600" height="480"></canvas>
+      <div class="stats" id="hstats"></div>
+      <h2 style="margin-top:12px;font-size:15px">ARK VAULT</h2>
+      <div id="hvault" style="font-size:12px"></div>
+    </div>
+    <div>
+      <div id="hangarNote"></div>
+      <div class="slots" id="hslots"></div>
+      <div style="text-align:right;margin-top:10px"><button id="hclose">Close (TAB)</button></div>
+    </div>
+  </div>
+</div>
+
+<script src="/shared/config.js"></script>
+<script src="/shared/world.js"></script>
+<script src="/shared/sim.js"></script>
+<script src="/client/render.js"></script>
+<script src="/client/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "exodus",
+  "version": "0.1.0",
+  "description": "EXODUS — multiplayer space sandbox: find humanity a new home.",
+  "private": true,
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node test/sim.test.js",
+    "bundle": "node tools/bundle.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": { "node": ">=18" }
+}

@@ -8,6 +8,11 @@
   const radar = $('radar'), rctx = radar.getContext('2d');
   const prev = $('shipPreview'), pctx = prev.getContext('2d');
   const SOLO_KEY = 'exodus_solo_v1';
+  // Storage can be unavailable (sandboxed frames, private mode): never let it break the game.
+  const store = {
+    get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* not persisted */ } },
+  };
 
   const G = {
     mode: null, sim: null, ws: null, myId: null, view: null,
@@ -29,12 +34,12 @@
   resize();
 
   // ------------------------------------------------------------ start screen
-  let token = localStorage.getItem('exodus_token');
-  if (!token) { token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('exodus_token', token); }
-  $('nameIn').value = localStorage.getItem('exodus_name') || '';
+  let token = store.get('exodus_token');
+  if (!token) { token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); store.set('exodus_token', token); }
+  $('nameIn').value = store.get('exodus_name') || '';
   const callsign = () => {
     const n = ($('nameIn').value || '').replace(/[^\w \-.]/g, '').trim().slice(0, 16) || 'Pilot' + ((Math.random() * 900 + 100) | 0);
-    localStorage.setItem('exodus_name', n);
+    store.set('exodus_name', n);
     return n;
   };
   if (/^https?:/.test(location.protocol)) {
@@ -59,7 +64,7 @@
 
   function startSolo() {
     let save = null;
-    try { save = JSON.parse(localStorage.getItem(SOLO_KEY)); } catch (e) { /* none */ }
+    try { save = JSON.parse(store.get(SOLO_KEY)); } catch (e) { /* none */ }
     save = save || { seed: (Math.random() * 1e9) | 0, profile: {}, discoveries: {} };
     G.mode = 'solo';
     G.sim = new Sim({ seed: save.seed, discoveries: save.discoveries });
@@ -68,7 +73,7 @@
     R.seed = save.seed;
     const persist = () => {
       const p = G.sim.players.get('you');
-      if (p) localStorage.setItem(SOLO_KEY, JSON.stringify({ seed: G.sim.seed, profile: G.sim.profileOf(p), discoveries: G.sim.discoveries }));
+      if (p) store.set(SOLO_KEY, JSON.stringify({ seed: G.sim.seed, profile: G.sim.profileOf(p), discoveries: G.sim.discoveries }));
     };
     setInterval(persist, 5000);
     window.addEventListener('beforeunload', persist);
@@ -85,7 +90,7 @@
       const m = JSON.parse(e.data);
       if (m.t === 'welcome') { G.myId = m.id; R.seed = m.seed; begin(); }
       else if (m.t === 'snap') onSnap(m);
-      else if (m.t === 'kicked') { alert(m.reason); location.reload(); }
+      else if (m.t === 'kicked') { feed(m.reason, '#ff6b6b'); setTimeout(() => location.reload(), 2500); }
     };
     ws.onclose = () => { feed('Disconnected from server.', '#ff6b6b'); setTimeout(() => location.reload(), 2500); };
   }

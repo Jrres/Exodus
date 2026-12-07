@@ -68,6 +68,23 @@
   .need { color: #ff7b7b; } .have { color: #7dff9b; }
   #hangarNote { color: #ffb86b; margin-bottom: 8px; font-size: 13px; }
   #chat { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); width: 420px; }
+  /* cargo manager & exchange */
+  #inv { position: absolute; left: 14px; bottom: 100px; width: 430px; padding: 10px 12px; font-size: 12px; pointer-events: auto; max-height: 70vh; overflow: auto; }
+  #inv h2 { margin: 0 0 4px; font-size: 14px; letter-spacing: 2px; display: flex; justify-content: space-between; }
+  #inv h2 span { color: var(--dim); font-weight: normal; font-size: 11px; letter-spacing: 0; }
+  #inv table { width: 100%; border-collapse: collapse; }
+  #inv td { padding: 2px 3px; white-space: nowrap; }
+  #inv tr.ign td.nm { opacity: 0.45; text-decoration: line-through; }
+  #inv td.n { text-align: right; color: #fff; width: 34px; }
+  #inv button, .mini { margin: 0 1px; padding: 2px 7px; font-size: 11px; border-radius: 4px; }
+  #inv label { cursor: pointer; color: #bcd4ea; }
+  #inv .note { color: var(--dim); margin-top: 6px; line-height: 1.5; }
+  #bl .mng { pointer-events: auto; }
+  .ex { font-size: 12px; color: #bcd4ea; line-height: 2; }
+  .ex select, .ex input[type=number] { background: rgba(0,0,0,0.5); border: 1px solid var(--line); color: #fff; font: inherit; font-size: 12px; padding: 3px 4px; border-radius: 4px; }
+  .ex input[type=number] { width: 62px; }
+  .ex .q { color: var(--dim); }
+  .ex button { padding: 5px 12px; font-size: 12px; margin: 2px 0; }
   #help { position: fixed; left: 14px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #8aa6c2; padding: 8px 10px; line-height: 1.6; }
   #help b { color: var(--ui); }
 </style>
@@ -92,6 +109,11 @@
   <canvas id="radar" width="420" height="420"></canvas>
   <div id="feed"></div>
   <div id="bl" class="panel"></div>
+  <div id="inv" class="panel hidden">
+    <h2>CARGO HOLD <span>I to close</span></h2>
+    <table id="invRows"></table>
+    <div class="note">Drop: ejects a crate behind you (other pilots can grab it).<br>Collect: untick to stop scooping up that material. Holding E to extract still works.</div>
+  </div>
   <div id="br">
     <div class="ab panel" id="ab-dash"><div class="k">SPACE</div>Dash<div class="cd"></div></div>
     <div class="ab panel" id="ab-missile"><div class="k">RMB</div>Missiles<div class="cd"></div></div>
@@ -100,7 +122,7 @@
   </div>
   <div id="prompt"></div>
   <div id="help" class="panel">
-    <b>WASD</b> fly · <b>Mouse</b> aim<br><b>LMB</b> fire · <b>RMB</b> missiles<br><b>SHIFT</b> boost · <b>SPACE</b> dash<br><b>E</b> (hold) extract from planets/stars<br><b>R</b> recall home · <b>J</b> hyperjump<br><b>TAB</b> hangar · <b>M</b> map<br><b>Wheel</b> zoom · <b>ENTER</b> chat<br><b>H</b> hide this
+    <b>WASD</b> fly · <b>Mouse</b> aim<br><b>LMB</b> fire · <b>RMB</b> missiles<br><b>SHIFT</b> boost · <b>SPACE</b> dash<br><b>E</b> (hold) extract from planets/stars<br><b>R</b> recall home · <b>J</b> hyperjump<br><b>TAB</b> hangar · <b>M</b> map<br><b>I</b> cargo hold (drop / filter)<br><b>Wheel</b> zoom · <b>ENTER</b> chat<br><b>H</b> hide this
   </div>
 </div>
 <div id="death" class="hidden"><h1>SHIP DESTROYED</h1><p>Cargo lost — every upgrade is safe. Respawning at the Ark in <span id="respawn">4</span>s…</p></div>
@@ -115,7 +137,7 @@
     <div class="keys">
       <div><b>WASD</b> fly</div><div><b>Mouse</b> aim</div><div><b>LMB</b> fire / mine</div><div><b>RMB</b> missiles</div>
       <div><b>SHIFT</b> boost</div><div><b>SPACE</b> dash</div><div><b>E</b> extract</div><div><b>TAB</b> hangar</div>
-      <div><b>R</b> recall</div><div><b>J</b> hyperjump</div><div><b>M</b> map</div><div><b>Wheel</b> zoom</div>
+      <div><b>R</b> recall</div><div><b>J</b> hyperjump</div><div><b>M</b> map</div><div><b>I</b> cargo hold</div>
     </div>
     <div style="margin-top:16px">
       <input id="nameIn" type="text" maxlength="16" placeholder="Callsign"><br>
@@ -134,6 +156,20 @@
       <div class="stats" id="hstats"></div>
       <h2 style="margin-top:12px;font-size:15px">ARK VAULT</h2>
       <div id="hvault" style="font-size:12px"></div>
+      <h2 style="margin-top:12px;font-size:15px">ARK EXCHANGE</h2>
+      <div class="ex">
+        Give <select id="exFrom"></select> for <select id="exTo"></select><br>
+        × <input id="exLots" type="number" min="1" value="1"> trades <button class="mini" id="exMax">Max</button>
+        <div class="q" id="exQuote"></div>
+        <button id="exGo">Trade</button>
+        <div class="q">Same tier 3→1 · each tier up doubles the price · trading down gives extra. Only materials from regions you've reached.</div>
+      </div>
+      <h2 style="margin-top:12px;font-size:15px">SCRAP FOR XP</h2>
+      <div class="ex">
+        <select id="scRes"></select> × <input id="scN" type="number" min="1" value="10"> <button class="mini" id="scAll">All</button>
+        <div class="q" id="scQuote"></div>
+        <button id="scGo">Scrap</button>
+      </div>
     </div>
     <div>
       <div id="hangarNote"></div>

@@ -18,7 +18,7 @@
     mode: null, sim: null, ws: null, myId: null, view: null,
     keys: {}, mouse: { x: 0, y: 0, l: false, r: false },
     edges: { dash: 0, recall: 0, jump: 0 },
-    hangar: false, map: false, chat: false, help: true,
+    hangar: false, map: false, chat: false, help: true, inv: false, invKey: '',
     snaps: [], pred: null, lastSend: 0, genesis: null, genesisAt: -99, hudAt: 0, hangarKey: '', startedAt: 0,
   };
 
@@ -104,6 +104,12 @@
       return;
     }
     if (!G.mode) return;
+    // Typing in a hangar field (amounts, dropdowns) shouldn't fly the ship.
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT') {
+      if (e.key !== 'Escape' && e.key !== 'Tab') return;
+      e.target.blur();
+    }
     if (BLOCK.includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     G.keys[e.code] = true;
@@ -112,9 +118,10 @@
       case 'KeyR': G.edges.recall++; break;
       case 'KeyJ': G.edges.jump++; break;
       case 'Tab': toggleHangar(); break;
+      case 'KeyI': toggleInv(); break;
       case 'KeyM': G.map = !G.map; mapc.classList.toggle('hidden', !G.map); break;
-      case 'KeyH': G.help = !G.help; $('help').classList.toggle('hidden', !G.help); break;
-      case 'Escape': if (G.hangar) toggleHangar(); if (G.map) { G.map = false; mapc.classList.add('hidden'); } break;
+      case 'KeyH': G.help = !G.help; $('help').classList.toggle('hidden', !G.help || G.inv); break;
+      case 'Escape': if (G.inv) toggleInv(); if (G.hangar) toggleHangar(); if (G.map) { G.map = false; mapc.classList.add('hidden'); } break;
       case 'Enter': openChat(); break;
     }
   });
@@ -276,7 +283,10 @@
     $('zonesub').innerHTML = z.sub + ' · ' + (r / 1000).toFixed(1) + 'k from Ark · ' + (z.safe ? '<span style="color:#7dff9b">PvP OFF</span>' : '<span style="color:#ff6b6b">PvP ON</span>') + (z.rad ? ' · Radiation ' + z.rad : '');
     $('warn').textContent = y.warn.join('  ·  ');
     const total = Sim.cargoTotal(y.cargo);
-    $('bl').innerHTML = '<div class="lbl" style="margin-bottom:3px"><span>CARGO ' + total + ' / ' + s.cargo + (total >= s.cargo ? ' <span style="color:#ff6b6b">FULL</span>' : '') + '</span><span style="margin-left:14px">lost if destroyed — bank it at the Ark</span></div>' + chips(y.cargo);
+    const ign = Object.keys(y.ignore || {}).filter((k) => C.RESOURCES[k]);
+    $('bl').innerHTML = '<div class="lbl" style="margin-bottom:3px"><span>CARGO ' + total + ' / ' + s.cargo + (total >= s.cargo ? ' <span style="color:#ff6b6b">FULL</span>' : '') + '</span><span style="margin-left:14px">lost if destroyed · <b class="mng" style="color:var(--ui)">I</b> manage hold</span></div>' + chips(y.cargo) +
+      (ign.length ? '<div class="lbl" style="margin-top:3px"><span>Not collecting: ' + ign.map((k) => C.RESOURCES[k].name).join(', ') + '</span></div>' : '');
+    if (G.inv) renderInv(y);
 
     // context prompt
     let pr = '';
@@ -287,7 +297,7 @@
       const res = h.res.map((k) => '<span style="color:' + C.RESOURCES[k].color + '">' + C.RESOURCES[k].name + '</span>').join(' / ');
       pr = (h.active ? '<b>EXTRACTING</b> ' : 'Hold <b>E</b> to extract ') + res + ' from ' + h.name + ' <span style="color:var(--dim)">(deposits ' + h.stock + ')</span>';
     } else if (y.docked) pr = 'Docked at the Ark — press <b>TAB</b> to open the hangar';
-    else if (total >= s.cargo) pr = '<span style="color:#ffb86b">Cargo full — fly back to the Ark or press <b>R</b> to recall</span>';
+    else if (total >= s.cargo) pr = '<span style="color:#ffb86b">Cargo full — fly back to the Ark, press <b>R</b> to recall, or <b>I</b> to drop junk</span>';
     else if (y.level <= 1 && y.safe && now - G.startedAt < 90000) pr = 'Shoot asteroids with <b>Left Mouse</b> to mine them — fly over the ore to collect';
     if (s.genesis && G.genesis) pr += '<div style="color:#5dff9b;margin-top:4px">Genesis Scanner: habitable signal ' + (Math.hypot(G.genesis.x - y.x, G.genesis.y - y.y) / 1000).toFixed(1) + 'k away</div>';
     $('prompt').innerHTML = pr;
@@ -302,15 +312,99 @@
     if (G.hangar && G.view) renderHangar(G.view);
   }
   $('hclose').onclick = toggleHangar;
-  function craft(slot) {
-    if (G.mode === 'solo') G.sim.craft('you', slot);
-    else G.ws.send(JSON.stringify({ t: 'craft', slot }));
+  // Every player action goes to the local sim (solo) or the server (online).
+  function act(m) {
+    if (G.mode === 'solo') {
+      const sim = G.sim;
+      if (m.t === 'craft') sim.craft('you', m.slot);
+      else if (m.t === 'jettison') sim.jettison('you', m.res, m.n);
+      else if (m.t === 'ignore') sim.setIgnore('you', m.res, m.on);
+      else if (m.t === 'exchange') sim.exchange('you', m.from, m.to, m.lots);
+      else if (m.t === 'scrap') sim.scrap('you', m.res, m.n);
+    } else if (G.ws && G.ws.readyState === 1) G.ws.send(JSON.stringify(m));
+    G.invKey = ''; G.hangarKey = '';
   }
+  function craft(slot) { act({ t: 'craft', slot }); }
+
+  // ---------------------------------------------------------- cargo hold
+  function toggleInv() {
+    G.inv = !G.inv;
+    $('inv').classList.toggle('hidden', !G.inv);
+    $('help').classList.toggle('hidden', G.inv || !G.help); // they share the left side of the screen
+    G.invKey = '';
+    if (G.inv && G.view) renderInv(G.view.you);
+  }
+  function renderInv(y) {
+    const key = JSON.stringify([y.cargo, y.ignore]);
+    if (key === G.invKey) return;
+    G.invKey = key;
+    const ign = y.ignore || {};
+    const rows = Object.keys(C.RESOURCES).sort((a, b) => C.RESOURCES[a].tier - C.RESOURCES[b].tier).map((k) => {
+      const r = C.RESOURCES[k], n = y.cargo[k] || 0, off = n > 0 ? '' : ' disabled';
+      return '<tr class="' + (ign[k] ? 'ign' : '') + '"><td class="nm"><span style="color:' + r.color + '">●</span> ' + r.name + '</td>' +
+        '<td style="color:var(--dim)">T' + r.tier + '</td><td class="n">' + n + '</td>' +
+        '<td><button data-drop="' + k + '" data-n="1"' + off + '>-1</button><button data-drop="' + k + '" data-n="10"' + off + '>-10</button><button data-drop="' + k + '" data-n="0"' + off + '>Drop all</button></td>' +
+        '<td><label><input type="checkbox" data-ign="' + k + '"' + (ign[k] ? '' : ' checked') + '> collect</label></td></tr>';
+    });
+    $('invRows').innerHTML = rows.join('');
+    for (const b of $('invRows').querySelectorAll('button[data-drop]')) b.onclick = () => act({ t: 'jettison', res: b.dataset.drop, n: +b.dataset.n });
+    for (const c of $('invRows').querySelectorAll('input[data-ign]')) c.onchange = () => act({ t: 'ignore', res: c.dataset.ign, on: !c.checked });
+  }
+
+  // ----------------------------------------------------------- exchange
+  function fillSelect(sel, opts) {
+    const keep = sel.value;
+    sel.innerHTML = opts.map((o) => '<option value="' + o[0] + '">' + o[1] + '</option>').join('');
+    if (opts.some((o) => o[0] === keep)) sel.value = keep;
+  }
+  const resName = (k) => C.RESOURCES[k].name;
+  const byTier = (a, b) => C.RESOURCES[a].tier - C.RESOURCES[b].tier;
+  function updateExchange() {
+    const v = G.view;
+    if (!v) return;
+    const y = v.you;
+    const owned = Object.keys(y.vault).filter((k) => C.RESOURCES[k] && y.vault[k] > 0).sort(byTier);
+    fillSelect($('exFrom'), owned.map((k) => [k, resName(k) + ' (' + y.vault[k] + ')']));
+    const from = $('exFrom').value;
+    const targets = from ? Object.keys(C.RESOURCES).filter((k) => C.exchangeQuote(from, k, y.maxTier)).sort(byTier) : [];
+    fillSelect($('exTo'), targets.map((k) => { const q = C.exchangeQuote(from, k, y.maxTier); return [k, resName(k) + '  (' + q.give + '→' + q.get + ')']; }));
+    const to = $('exTo').value;
+    const q = from && to ? C.exchangeQuote(from, to, y.maxTier) : null;
+    const lots = Math.max(1, Math.floor(+$('exLots').value) || 1);
+    if (!y.docked) { $('exQuote').textContent = 'Dock at the Ark to trade.'; $('exGo').disabled = true; }
+    else if (!q) { $('exQuote').textContent = owned.length ? 'Pick what you want.' : 'Your vault is empty — bank some cargo first.'; $('exGo').disabled = true; }
+    else {
+      const give = q.give * lots, ok = (y.vault[from] || 0) >= give;
+      $('exQuote').innerHTML = 'Give <span class="' + (ok ? 'have' : 'need') + '">' + give + ' ' + resName(from) + '</span> → get <b>' + q.get * lots + ' ' + resName(to) + '</b>';
+      $('exGo').disabled = !ok;
+    }
+    fillSelect($('scRes'), owned.map((k) => [k, resName(k) + ' (' + y.vault[k] + ')']));
+    const sr = $('scRes').value, sn = Math.max(1, Math.floor(+$('scN').value) || 1);
+    if (!y.docked) { $('scQuote').textContent = 'Dock at the Ark to scrap.'; $('scGo').disabled = true; }
+    else if (!sr) { $('scQuote').textContent = 'Nothing banked to scrap.'; $('scGo').disabled = true; }
+    else {
+      const n = Math.min(sn, y.vault[sr] || 0);
+      $('scQuote').textContent = 'Scrap ' + n + ' ' + resName(sr) + ' → +' + C.scrapXp(sr, n) + ' XP';
+      $('scGo').disabled = n <= 0;
+    }
+  }
+  for (const id of ['exFrom', 'exTo', 'scRes']) $(id).addEventListener('change', updateExchange);
+  for (const id of ['exLots', 'scN']) $(id).addEventListener('input', updateExchange);
+  $('exMax').onclick = () => {
+    const v = G.view, from = $('exFrom').value, to = $('exTo').value;
+    const q = v && from && to ? C.exchangeQuote(from, to, v.you.maxTier) : null;
+    if (q) $('exLots').value = Math.max(1, Math.floor((v.you.vault[from] || 0) / q.give));
+    updateExchange();
+  };
+  $('scAll').onclick = () => { const v = G.view, r = $('scRes').value; if (v && r) $('scN').value = v.you.vault[r] || 1; updateExchange(); };
+  $('exGo').onclick = () => act({ t: 'exchange', from: $('exFrom').value, to: $('exTo').value, lots: Math.max(1, Math.floor(+$('exLots').value) || 1) });
+  $('scGo').onclick = () => act({ t: 'scrap', res: $('scRes').value, n: Math.max(1, Math.floor(+$('scN').value) || 1) });
   function renderHangar(v) {
     const y = v.you, s = y.stats;
-    const key = JSON.stringify([y.comp, y.vault, y.docked, y.level]);
+    const key = JSON.stringify([y.comp, y.vault, y.docked, y.level, y.maxTier]);
     if (key === G.hangarKey) return;
     G.hangarKey = key;
+    updateExchange();
     $('hangarNote').textContent = y.docked ? 'Docked — upgrades are built from your Ark vault. Upgrades are permanent.' : 'View only — fly back to the Ark (or press R) to install upgrades. Only banked resources can be used.';
     const dps = Math.round(s.dmg * s.guns * s.fireRate);
     const rows = [

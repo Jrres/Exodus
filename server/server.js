@@ -70,6 +70,10 @@ wss.on('connection', (ws) => {
       console.log('[exodus] join', name, id);
     } else if (c && m.t === 'in') sim.setInput(c.id, m.i);
     else if (c && m.t === 'craft') sim.craft(c.id, String(m.slot));
+    else if (c && m.t === 'jettison') sim.jettison(c.id, String(m.res), +m.n || 0);
+    else if (c && m.t === 'ignore') sim.setIgnore(c.id, String(m.res), !!m.on);
+    else if (c && m.t === 'exchange') sim.exchange(c.id, String(m.from), String(m.to), +m.lots || 1);
+    else if (c && m.t === 'scrap') sim.scrap(c.id, String(m.res), +m.n || 0);
     else if (c && m.t === 'chat') {
       const text = String(m.text || '').slice(0, 140).trim();
       const p = sim.players.get(c.id);

@@ -180,10 +180,31 @@
     ['warden', 'leviathan', 'hunter'],
   ];
 
+  // ---------------------------------------------------------------------------
+  // Ark Exchange: trade banked materials while docked. Deliberately lossy so
+  // flying out to the right region is always the better deal. You can only buy
+  // materials from regions you have already reached.
+  //   same tier:        3 -> 1
+  //   n tiers up:       3 * 2^n -> 1   (only up to the deepest tier you've visited)
+  //   n tiers down:     1 -> n + 1
+  // Returns { give, get } for one lot, or null if the trade isn't allowed.
+  // ---------------------------------------------------------------------------
+  function isRes(r) { return typeof r === 'string' && Object.prototype.hasOwnProperty.call(RESOURCES, r); }
+  function exchangeQuote(from, to, maxTier) {
+    if (!isRes(from) || !isRes(to) || from === to) return null;
+    const a = RESOURCES[from].tier, b = RESOURCES[to].tier;
+    if (b > a && b > (maxTier | 0)) return null;
+    if (b === a) return { give: 3, get: 1 };
+    if (b > a) return { give: 3 * Math.pow(2, b - a), get: 1 };
+    return { give: 1, get: a - b + 1 };
+  }
+  // XP for scrapping n units of a resource at the Ark (half what mining it gave).
+  function scrapXp(res, n) { return isRes(res) ? Math.max(1, Math.round(n * (1 + RESOURCES[res].tier) * 0.5)) : 0; }
+
   const Config = {
     RESOURCES, TIER_RES, ZONES, SAFE_R, STATION, SLOTS, SLOT_ORDER, NPCS, TIER_NPCS,
     zoneForRadius, zoneAt, slotMax, upgradeCost, markName, resourceTable, pickWeighted,
-    xpForLevel, shipStats, shipClass,
+    xpForLevel, shipStats, shipClass, exchangeQuote, scrapXp, isRes,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Config;
   else g.ExoConfig = Config;

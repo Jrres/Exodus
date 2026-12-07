@@ -44,6 +44,7 @@ npm run bundle
 | J | hyperjump toward cursor | Tab | hangar (upgrades) |
 | M | galaxy map | Wheel | zoom |
 | Enter | chat | H | hide help |
+| I | cargo hold (drop materials, pickup filter) | | |
 
 ## The loop in 30 seconds
 
@@ -52,6 +53,20 @@ npm run bundle
 3. **Tab** → spend vault resources on permanent upgrades (11 component slots, up to Mk VI).
 4. Better parts need rarer materials, which only exist further out → push into Tier I…V.
 5. Die and you drop your **cargo** as a loot crate anyone can grab. Your **upgrades are never lost**.
+
+## Managing materials
+
+- **Cargo hold (I)**, usable anywhere:
+  - **Drop** 1, 10 or a whole stack. It's ejected as a crate behind you that anyone, including you after a few seconds, can pick up.
+  - **Untick "collect"** to stop scooping up a material you don't want. Holding E to extract still takes whatever you're mining.
+- **Ark Exchange (Tab, while docked)** trades banked materials, at a loss on purpose:
+  - Same tier: 3 → 1.
+  - Each tier up doubles the price: 6 → 1, then 12 → 1, and so on.
+  - Trading down gives extra.
+  - You can only buy materials from regions you've already reached, so the exchange helps you out but doesn't replace exploring.
+- **Scrap for XP (Tab, while docked)** turns banked materials you'll never use into pilot XP.
+
+Rates live in `exchangeQuote` / `scrapXp` in `shared/config.js`.
 
 ## Project layout
 

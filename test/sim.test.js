@@ -40,6 +40,46 @@ sim.craft('p1', 'cargo');
 assert(p.stats.cargo > before, 'cargo upgrade should add space');
 console.log('✓ crafting: weapons', C.markName(p.comp.weapons), 'cargo cap', p.stats.cargo, 'class', p.cls);
 
+// 3b. Cargo management: jettison, pickup filter, exchange, scrap.
+{
+  const sim2 = new Sim({ seed: 7 });
+  const m = sim2.addPlayer('m', { name: 'Hauler' });
+  m.x = 2000; m.y = 0; m.cargo = { iron: 30, copper: 5 };
+  assert.strictEqual(sim2.jettison('m', 'iron', 10), 10);
+  assert.strictEqual(m.cargo.iron, 20, 'jettison removes from cargo');
+  const crate = [...sim2.loot.values()].find((l) => l.items.iron === 10);
+  assert(crate, 'jettison spawns a crate');
+  sim2.update(1 / 30);
+  assert.strictEqual(m.cargo.iron, 20, 'dropper does not instantly re-collect');
+  sim2.jettison('m', 'copper');
+  assert(!m.cargo.copper, 'drop all empties the stack');
+  assert.strictEqual(sim2.jettison('m', '__proto__', 5), 0, 'bad resource names are rejected');
+
+  sim2.setIgnore('m', 'iron', true);
+  const bag = { iron: 5, titanium: 2 };
+  sim2.giveItems(m, bag);
+  assert(bag.iron === 5 && !bag.titanium && m.cargo.titanium === 2, 'ignored resources stay in the loot');
+  assert(!sim2.canTake(m, { iron: 3 }), 'ships are not magnet-pulled toward ignored loot');
+  sim2.giveItems(m, { iron: 3 }, true);
+  assert.strictEqual(m.cargo.iron, 23, 'manual extraction ignores the filter');
+  assert(sim2.profileOf(m).ignore.iron, 'filter is saved');
+
+  m.vault = { iron: 100, copper: 10 };
+  assert(!sim2.exchange('m', 'iron', 'copper', 1), 'exchange needs docking');
+  m.x = 0; m.y = 200; sim2.update(1 / 30);
+  assert(m.docked);
+  m.vault = { iron: 100, copper: 10 };
+  assert(sim2.exchange('m', 'iron', 'copper', 5) && m.vault.iron === 85 && m.vault.copper === 15, 'same-tier 3:1');
+  assert(!sim2.exchange('m', 'iron', 'titanium', 1), 'cannot buy materials from regions not reached');
+  m.maxTier = 1;
+  assert(sim2.exchange('m', 'iron', 'titanium', 2) && m.vault.titanium === 2 && m.vault.iron === 73, 'one tier up costs 6:1');
+  assert(sim2.exchange('m', 'titanium', 'copper', 1) && m.vault.copper === 17, 'trading down gives extra');
+  const xp0 = m.xp + 0, lv0 = m.level;
+  assert.strictEqual(sim2.scrap('m', 'iron', 10), 10);
+  assert(m.vault.iron === 63 && (m.xp > xp0 || m.level > lv0), 'scrap converts to XP');
+  console.log('✓ cargo management: jettison, filter, exchange, scrap');
+}
+
 // 4. Deep space: enemies spawn and radiation hurts unshielded ships.
 p.x = 20000; p.y = 0; p.vx = p.vy = 0;
 sim.setInput('p1', { ax: 21000, ay: 0 });

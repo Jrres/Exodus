@@ -80,6 +80,7 @@
         comp, vault: Object.assign({}, profile.vault), cargo: Object.assign({}, profile.cargo),
         xp: profile.xp | 0, level: Math.max(1, profile.level | 0), kills: profile.kills | 0, npcKills: profile.npcKills | 0,
         deaths: profile.deaths | 0, maxTier: profile.maxTier | 0, found: (profile.found || []).slice(),
+        ignore: Object.assign({}, profile.ignore), // resources the ship won't scoop up
         x: 0, y: 0, vx: 0, vy: 0, a: -Math.PI / 2, r: 18, hp: 1, sh: 0, fuel: 0,
         input: { mx: 0, my: 0, ax: 0, ay: -100, fire: false, alt: false, boost: false, use: false, dash: 0, recall: 0, jump: 0 },
         seen: { dash: 0, recall: 0, jump: 0 },
@@ -102,7 +103,7 @@
       return this.profileOf(p);
     }
     profileOf(p) {
-      return { name: p.name, comp: Object.assign({}, p.comp), vault: Object.assign({}, p.vault), cargo: Object.assign({}, p.cargo), xp: p.xp, level: p.level, kills: p.kills, npcKills: p.npcKills, deaths: p.deaths, maxTier: p.maxTier, found: p.found.slice() };
+      return { name: p.name, comp: Object.assign({}, p.comp), vault: Object.assign({}, p.vault), cargo: Object.assign({}, p.cargo), xp: p.xp, level: p.level, kills: p.kills, npcKills: p.npcKills, deaths: p.deaths, maxTier: p.maxTier, found: p.found.slice(), ignore: Object.assign({}, p.ignore) };
     }
     recalc(p) {
       const hr = p.stats ? p.hp / p.stats.maxHp : 1;
@@ -155,9 +156,66 @@
       this.msg(C.SLOTS[slot].name + ' upgraded to ' + C.markName(L) + '.', '#7dff9b', id);
     }
 
+    // ------------------------------------------------------ cargo management
+    // Eject `n` units (default: the whole stack) of a cargo resource as a floating crate.
+    jettison(id, res, n) {
+      const p = this.players.get(id);
+      if (!p || p.dead || !C.isRes(res)) return 0;
+      const have = p.cargo[res] || 0;
+      n = Math.min(have, n > 0 ? Math.floor(n) : have);
+      if (n <= 0) return 0;
+      p.cargo[res] = have - n;
+      if (p.cargo[res] <= 0) delete p.cargo[res];
+      const back = p.a + Math.PI + (rnd() - 0.5) * 0.8;
+      const lid = this.spawnLoot(p.x + Math.cos(back) * (p.r + 20), p.y + Math.sin(back) * (p.r + 20), { [res]: n }, 'crate', 90,
+        p.vx * 0.3 + Math.cos(back) * 160, p.vy * 0.3 + Math.sin(back) * 160);
+      const l = this.loot.get(lid);
+      l.dropper = p.id; l.dropT = this.time + 4; // don't let the dropper scoop it straight back up
+      this.floater(p, '-' + n + ' ' + C.RESOURCES[res].name, '#ffb86b');
+      return n;
+    }
+    // Toggle whether the ship collects a resource from loot. Extracting with E always works.
+    setIgnore(id, res, on) {
+      const p = this.players.get(id);
+      if (!p || !C.isRes(res)) return;
+      if (on) p.ignore[res] = true; else delete p.ignore[res];
+    }
+    // Ark Exchange: `lots` trades of `from` -> `to` using banked (vault) materials.
+    exchange(id, from, to, lots) {
+      const p = this.players.get(id);
+      if (!p || p.dead) return false;
+      if (!p.docked) { this.msg('Dock at the Ark to use the exchange.', '#ffb86b', id); return false; }
+      const q = C.exchangeQuote(from, to, p.maxTier);
+      if (!q) { this.msg("The Ark can't supply that yet — reach that region first.", '#ff7b7b', id); return false; }
+      lots = Math.max(1, Math.min(10000, Math.floor(lots) || 1));
+      const give = q.give * lots, get = q.get * lots;
+      if ((p.vault[from] || 0) < give) { this.msg('Need ' + give + ' ' + C.RESOURCES[from].name + ' for that trade.', '#ff7b7b', id); return false; }
+      p.vault[from] -= give;
+      if (p.vault[from] <= 0) delete p.vault[from];
+      p.vault[to] = (p.vault[to] || 0) + get;
+      this.msg('Exchanged ' + give + ' ' + C.RESOURCES[from].name + ' for ' + get + ' ' + C.RESOURCES[to].name + '.', '#7dff9b', id);
+      return true;
+    }
+    // Recycle banked materials you don't need into pilot XP.
+    scrap(id, res, n) {
+      const p = this.players.get(id);
+      if (!p || p.dead || !C.isRes(res)) return 0;
+      if (!p.docked) { this.msg('Dock at the Ark to scrap materials.', '#ffb86b', id); return 0; }
+      const have = p.vault[res] || 0;
+      n = Math.min(have, n > 0 ? Math.floor(n) : have);
+      if (n <= 0) return 0;
+      p.vault[res] = have - n;
+      if (p.vault[res] <= 0) delete p.vault[res];
+      const xp = C.scrapXp(res, n);
+      this.msg('Scrapped ' + n + ' ' + C.RESOURCES[res].name + ' for ' + xp + ' XP.', '#ffe066', id);
+      this.gainXp(p, xp);
+      return n;
+    }
+
     // Give items to a player: fuel ice tops up the tank first, the rest goes to cargo.
+    // Resources on the player's ignore list stay behind unless `force` (manual extraction).
     // Mutates `items` to hold whatever didn't fit. Returns units taken.
-    giveItems(p, items) {
+    giveItems(p, items, force) {
       let taken = 0;
       const s = p.stats;
       if (items.fuel > 0 && p.fuel < s.fuelCap) {
@@ -167,24 +225,29 @@
         this.floater(p, '+' + units * 5 + ' fuel', C.RESOURCES.fuel.color);
       }
       let free = s.cargo - cargoTotal(p.cargo);
+      let leftover = false;
       for (const r in items) {
         if (items[r] <= 0) { delete items[r]; continue; }
+        if (!force && p.ignore[r]) continue;
         const n = Math.min(items[r], free);
+        if (n < items[r]) leftover = true;
         if (n <= 0) continue;
         p.cargo[r] = (p.cargo[r] || 0) + n;
         items[r] -= n; free -= n; taken += n;
         if (items[r] <= 0) delete items[r];
         this.floater(p, '+' + n + ' ' + C.RESOURCES[r].name, C.RESOURCES[r].color);
       }
-      if (Object.keys(items).length && this.time - p.fullMsgAt > 4) {
+      if (leftover && this.time - p.fullMsgAt > 4) {
         p.fullMsgAt = this.time;
         this.msg('Cargo full! Return to the Ark (or press R to recall) to bank it.', '#ffb86b', p.id);
       }
       return taken;
     }
     canTake(p, items) {
-      if (cargoTotal(p.cargo) < p.stats.cargo) return true;
-      return items.fuel > 0 && p.fuel < p.stats.fuelCap - 4;
+      if (items.fuel > 0 && p.fuel < p.stats.fuelCap - 4) return true;
+      if (cargoTotal(p.cargo) >= p.stats.cargo) return false;
+      for (const r in items) if (items[r] > 0 && !p.ignore[r]) return true;
+      return false;
     }
 
     // ------------------------------------------------------------- update
@@ -418,7 +481,7 @@
         const res = target.res[rnd() < 0.65 ? 0 : 1];
         const n = Math.max(1, Math.round((1 + rnd() * 2) * p.stats.yieldMult));
         const items = { [res]: n };
-        const got = this.giveItems(p, items);
+        const got = this.giveItems(p, items, true);
         st.stock -= Math.max(1, got);
         this.gainXp(p, got * (1 + C.RESOURCES[res].tier));
         this.emit({ type: 'beam', x: p.x, y: p.y, tx: target.x, ty: target.y, c: C.RESOURCES[res].color });
@@ -641,7 +704,7 @@
         if (this.time - l.born < 0.5) continue;
         let best = null, bd = 280 * 280;
         for (const p of this.players.values()) {
-          if (p.dead) continue;
+          if (p.dead || (l.dropper === p.id && this.time < l.dropT)) continue;
           const dd = d2(p.x, p.y, l.x, l.y);
           if (dd < bd && this.canTake(p, l.items)) { bd = dd; best = p; }
         }
@@ -652,6 +715,7 @@
         if (d < best.r + 14) {
           this.giveItems(best, l.items);
           if (!Object.keys(l.items).length) this.loot.delete(l.id);
+          else { l.vx = (l.x - best.x) * 2; l.vy = (l.y - best.y) * 2; } // leftovers bounce off instead of sticking
         }
       }
     }
@@ -820,7 +884,7 @@
           warn: p.warn, harvest: p.harvest, recallT: p.recallT, chargeT: p.chargeT,
           cds: { dash: Math.max(0, p.dashCd), missile: Math.max(0, p.missileCd), recall: Math.max(0, p.recallCd), jump: Math.max(0, p.jumpCd) },
           tier: p.tier, safe: p.safe, inCombat: this.time - p.lastHit < 6, found: p.found, maxTier: p.maxTier,
-          boosting: p.boosting, iframe: p.iframe > 0,
+          boosting: p.boosting, iframe: p.iframe > 0, ignore: p.ignore,
         },
         ships, bullets, loot, ast, sites,
         disc: this.discoveries,
